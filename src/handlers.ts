@@ -11,9 +11,19 @@ import {
   CollectionType,
   CreateCollectionOptions,
 } from "arangojs/collections";
-import { promises as fs } from "fs";
 import { ZodError, ZodType } from "zod";
-import { getBackupRoot, resolveBackupFile, resolveBackupOutputDir } from "./backupPaths.js";
+import {
+  acquireBackupSlot,
+  assertBackupCollectionCount,
+  BACKUP_DOCUMENT_QUERY,
+  BACKUP_LIMITS,
+  BackupLimitError,
+  createBackupBudget,
+  getBackupRoot,
+  resolveBackupFile,
+  resolveBackupOutputDir,
+  writeSerializedBackupCursor,
+} from "./backupPaths.js";
 import { API_TOOLS } from "./tools.js";
 import {
   backupArgsSchema,
@@ -41,7 +51,6 @@ import {
   validateQueryArgsSchema,
 } from "./types.js";
 
-const PARALLEL_BACKUP_CHUNKS = 5;
 const MAX_CONCURRENT_READ_QUERIES = 2;
 const MAX_READ_QUERY_RESPONSE_BYTES = 1024 * 1024;
 const WRITE_AQL_PATTERN = /\b(INSERT|UPDATE|REPLACE|REMOVE|UPSERT|DROP|CREATE|ALTER|TRUNCATE)\b/i;
@@ -883,9 +892,17 @@ export class ToolHandlers {
 
         case API_TOOLS.BACKUP: {
           const args = parseArgs(backupArgsSchema, rawArgs, toolName);
+          let releaseBackup: (() => void) | undefined;
 
           try {
+            releaseBackup = acquireBackupSlot();
+            const collections = args.collection
+              ? [args.collection]
+              : (await this.db.listCollections()).map((collection) => collection.name);
+            assertBackupCollectionCount(collections.length);
+
             const outputDir = await resolveBackupOutputDir(args.outputDir);
+            const budget = await createBackupBudget(outputDir);
             const results = [];
 
             async function backupCollection(
@@ -895,52 +912,52 @@ export class ToolHandlers {
               docLimit: number
             ) {
               try {
-                const filePath = resolveBackupFile(outputDir, collection);
-                const cursor = await db.query<unknown>(
-                  "FOR doc IN @@collection LIMIT @limit RETURN doc",
-                  { "@collection": collection, limit: docLimit },
-                  { batchSize: docLimit, count: true }
+                resolveBackupFile(outputDir, collection);
+                const cursor = await db.query<string | null>(
+                  BACKUP_DOCUMENT_QUERY,
+                  {
+                    "@collection": collection,
+                    limit: docLimit,
+                    maxDocumentCharacters: BACKUP_LIMITS.maxDocumentCharacters,
+                  },
+                  {
+                    batchSize: BACKUP_LIMITS.cursorBatchSize,
+                    count: true,
+                    memoryLimit: 64 * 1024 * 1024,
+                    maxRuntime: 30,
+                  }
                 );
-                const { rows } = await readCursorRows(cursor, docLimit);
-                const contents = JSON.stringify(rows, null, 2);
-                if (await fs.realpath(outputDir) !== outputDir) {
-                  throw new Error("Backup directory changed during the query");
-                }
-                await fs.writeFile(filePath, contents, {
-                  flag: "wx",
-                  mode: 0o640,
-                });
+                const backup = await writeSerializedBackupCursor(
+                  cursor,
+                  outputDir,
+                  collection,
+                  docLimit,
+                  budget
+                );
                 return {
                   collection,
                   status: "success",
-                  count: rows.length,
+                  count: backup.count,
                   totalCount: cursor.count,
-                  outputFile: filePath,
+                  outputFile: backup.outputFile,
                 };
               } catch (error) {
+                if (error instanceof BackupLimitError) throw error;
                 return {
                   collection,
                   status: "error",
-                  error: error instanceof Error ? error.message : "Unknown error",
+                  error:
+                    error instanceof Error
+                      ? `${error.message}. Remove the existing backup file or use a new outputDir.`
+                      : "Unknown error",
                 };
               }
             }
 
-            if (args.collection) {
+            for (const collection of collections) {
               results.push(
-                await backupCollection(this.db, outputDir, args.collection, args.docLimit)
+                await backupCollection(this.db, outputDir, collection, args.docLimit)
               );
-            } else {
-              const collections = await this.db.listCollections();
-              for (let i = 0; i < collections.length; i += PARALLEL_BACKUP_CHUNKS) {
-                const chunk = collections.slice(i, i + PARALLEL_BACKUP_CHUNKS);
-                const chunkResults = await Promise.all(
-                  chunk.map((collection) =>
-                    backupCollection(this.db, outputDir, collection.name, args.docLimit)
-                  )
-                );
-                results.push(...chunkResults);
-              }
             }
 
             const errorCount = results.filter((result) => result.status === "error").length;
@@ -961,6 +978,8 @@ export class ToolHandlers {
                 error instanceof Error ? error.message : "Unknown error"
               }. Set ARANGO_BACKUP_ROOT to a writable safe directory and use a simple outputDir like nightly_2026_06_01.`
             );
+          } finally {
+            releaseBackup?.();
           }
         }
 

@@ -248,7 +248,7 @@ export function createToolDefinitions(): Tool[] {
     {
       name: API_TOOLS.BACKUP,
       description:
-        "Backup collections to JSON files under ARANGO_BACKUP_ROOT. outputDir must be a safe relative directory name.",
+        "Back up collections under ARANGO_BACKUP_ROOT (16 MiB per file, 64 MiB per request). outputDir must be a safe relative directory name.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -268,7 +268,7 @@ export function createToolDefinitions(): Tool[] {
           },
           collection: {
             ...collectionNameSchema,
-            description: "Collection name to backup. If omitted, backs up all collections.",
+            description: "Collection name to backup. Omit to back up all collections only if there are at most 20.",
           },
           docLimit: {
             type: "integer",

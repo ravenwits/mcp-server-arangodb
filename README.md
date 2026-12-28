@@ -251,12 +251,16 @@ Backup database collections:
 ```typescript
 {
   "outputDir": "nightly_1", // Safe subdirectory name under ARANGO_BACKUP_ROOT. Absolute paths and slashes are rejected.
-  "collection": "users", // Optional. If omitted, all collections are backed up.
+  "collection": "users", // Optional. Omit only for databases with at most 20 collections.
   "docLimit": 1000 // Optional. Maximum documents per collection. Defaults to 1000 and is capped at 10000.
 }
 ```
 
 Set `ARANGO_BACKUP_ROOT` to choose where backups are stored. Only the server account should be able to change this directory and its parents. Use a single directory name in `outputDir`. Unknown arguments such as `path` are rejected. The server checks each collection name before writing a new JSON file. Bulk backups skip unsafe names, including Windows device names, and report them in `results`. Existing files are never overwritten.
+
+Use one server process per backup root. Only one backup runs per process. A request for all collections fails if there are more than 20. Each document is limited to 1,048,576 serialized characters. The server writes one document at a time and publishes each completed file using a hard link. The filesystem must support hard links. If a later collection exceeds a limit, earlier completed files remain.
+
+Each file is limited to 16 MiB and each request to 64 MiB. The root can hold up to 512 MiB, 400 files and 20 output directories. Writes require 128 MiB of free space beyond the data being written. Move or remove old backups manually when a limit is reached.
 
 Create a new collection:
 
