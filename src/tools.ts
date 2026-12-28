@@ -253,13 +253,14 @@ export function createToolDefinitions(): Tool[] {
       },
       inputSchema: {
         type: "object",
+        additionalProperties: false,
         properties: {
           outputDir: {
             type: "string",
             pattern: "^[A-Za-z0-9_-]+$",
             default: "default",
             description:
-              "Safe subdirectory name under ARANGO_BACKUP_ROOT. Absolute paths, slashes, and .. are rejected.",
+              "Safe subdirectory name under ARANGO_BACKUP_ROOT. Absolute paths, separators, .. and reserved device names are rejected.",
           },
           collection: {
             ...collectionNameSchema,

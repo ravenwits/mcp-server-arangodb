@@ -1,3 +1,4 @@
+import { isSafeBackupDirName } from "./backupPaths.js";
 import { z } from "zod";
 
 const jsonValue: z.ZodType<unknown> = z.lazy(() =>
@@ -88,14 +89,11 @@ export const bulkUpdateArgsSchema = z.object({
   waitForSync: z.boolean().optional(),
 });
 
-export const backupArgsSchema = z.object({
+export const backupArgsSchema = z.strictObject({
   outputDir: z
     .string()
     .min(1)
-    .regex(
-      /^[A-Za-z0-9_-]+$/,
-      "Use only a safe relative backup directory name without path separators"
-    )
+    .refine(isSafeBackupDirName, "Use a safe directory name without separators or reserved device names")
     .optional()
     .default("default"),
   collection: collectionNameSchema.optional(),

@@ -12,9 +12,8 @@ import {
   CreateCollectionOptions,
 } from "arangojs/collections";
 import { promises as fs } from "fs";
-import { join } from "path";
 import { ZodError, ZodType } from "zod";
-import { getBackupRoot, resolveBackupOutputDir } from "./backupPaths.js";
+import { getBackupRoot, resolveBackupFile, resolveBackupOutputDir } from "./backupPaths.js";
 import { API_TOOLS } from "./tools.js";
 import {
   backupArgsSchema,
@@ -838,14 +837,18 @@ export class ToolHandlers {
               docLimit: number
             ) {
               try {
+                const filePath = resolveBackupFile(outputDir, collection);
                 const cursor = await db.query<unknown>(
                   "FOR doc IN @@collection LIMIT @limit RETURN doc",
                   { "@collection": collection, limit: docLimit },
                   { batchSize: docLimit, count: true }
                 );
                 const { rows } = await readCursorRows(cursor, docLimit);
-                const filePath = join(outputDir, `${collection}.json`);
-                await fs.writeFile(filePath, JSON.stringify(rows, null, 2), {
+                const contents = JSON.stringify(rows, null, 2);
+                if (await fs.realpath(outputDir) !== outputDir) {
+                  throw new Error("Backup directory changed during the query");
+                }
+                await fs.writeFile(filePath, contents, {
                   flag: "wx",
                   mode: 0o640,
                 });
@@ -860,10 +863,7 @@ export class ToolHandlers {
                 return {
                   collection,
                   status: "error",
-                  error:
-                    error instanceof Error
-                      ? `${error.message}. Remove the existing backup file or use a new outputDir.`
-                      : "Unknown error",
+                  error: error instanceof Error ? error.message : "Unknown error",
                 };
               }
             }

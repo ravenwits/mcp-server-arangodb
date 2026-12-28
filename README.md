@@ -254,7 +254,7 @@ Backup database collections:
 }
 ```
 
-Set `ARANGO_BACKUP_ROOT` to choose where backups are stored. The server rejects path traversal, absolute paths, symlink escapes, and existing output files to mitigate arbitrary file write risks.
+Set `ARANGO_BACKUP_ROOT` to choose where backups are stored. Only the server account should be able to change this directory and its parents. Use a single directory name in `outputDir`. Unknown arguments such as `path` are rejected. The server checks each collection name before writing a new JSON file. Bulk backups skip unsafe names, including Windows device names, and report them in `results`. Existing files are never overwritten.
 
 Create a new collection:
 
