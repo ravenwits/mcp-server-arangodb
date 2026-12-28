@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Database } from "arangojs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -149,6 +149,16 @@ try {
     /Read-only query rejected/
   );
 
+  const paged = await callTool("arango_read_query", {
+    query: "FOR n IN 1..25 RETURN n", limit: 20,
+  });
+  assert.equal(paged.structuredContent.rows.at(-1), 20);
+  assert.equal(paged.structuredContent.hasMore, true);
+  await assert.rejects(
+    () => callTool("arango_read_query", { query: "RETURN 1", maxRuntime: 0 }),
+    /Invalid arguments/
+  );
+
   const getDocumentResult = await callTool("arango_get_document", {
     collection,
     key: "one",
@@ -279,12 +289,25 @@ try {
   assert.equal(backupResult.structuredContent.results[0].outputFile, collection + ".json");
   assert.ok(!JSON.stringify(backupResult).includes(backupRoot));
   const file = join(backupRoot, "smoke_backup", collection + ".json");
-  assert.equal(JSON.parse(await readFile(file, "utf8")).length, 4);
+  const original = await readFile(file, "utf8");
+  assert.equal(JSON.parse(original).length, 4);
+  const conflict = await callTool("arango_backup", {
+    collection, outputDir: "smoke_backup", docLimit: 1,
+  });
+  assert.equal(conflict.structuredContent.errorCount, 1);
+  assert.ok(!JSON.stringify(conflict).includes(backupRoot));
+  assert.equal(await readFile(file, "utf8"), original);
 
+  for (const args of [{ outputDir: "/tmp/example" }, { path: "example" }, { collection: "../bad" }]) {
+    await assert.rejects(() => callTool("arango_backup", args), /Invalid arguments/);
+  }
+
+  await cleanupDb.database(arangoDb).collection(collection).save({ data: "x".repeat(1024 * 1024) });
   await assert.rejects(
-    () => callTool("arango_backup", { outputDir: "/tmp/arango_backup_poc" }),
-    /Invalid arguments|Backup failed/
+    () => callTool("arango_backup", { collection, outputDir: "oversized" }),
+    /Document exceeds the backup size limit/
   );
+  assert.deepEqual(await readdir(join(backupRoot, "oversized")), []);
 
   await callTool("arango_remove", { collection, key: "one" });
   await callTool("arango_remove", { collection, key: "two" });

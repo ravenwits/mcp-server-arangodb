@@ -83,7 +83,7 @@ test("caps retained backup output directories", async () => {
     );
     assert.equal(
       await resolveBackupOutputDir("first", limits({ maxOutputDirectories: 2 })),
-      join(root, "first")
+      join(await fs.realpath(root), "first")
     );
   } finally {
     if (previousRoot === undefined) {
@@ -95,7 +95,7 @@ test("caps retained backup output directories", async () => {
   }
 });
 
-test("streams valid JSON and publishes only the completed file", async () => {
+test("streams valid JSON to a single file", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "arango-backup-root-"));
   const outputDir = join(root, "nightly");
   await fs.mkdir(outputDir);
@@ -128,7 +128,7 @@ test("streams valid JSON and publishes only the completed file", async () => {
   }
 });
 
-test("removes temporary output when a serialized document is rejected", async () => {
+test("removes incomplete output when a serialized document is rejected", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "arango-backup-root-"));
   const outputDir = join(root, "nightly");
   await fs.mkdir(outputDir);

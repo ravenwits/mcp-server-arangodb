@@ -147,7 +147,7 @@ async function runBoundedQuery(
   maxBytes?: number
 ) {
   const cursor = await db.query<unknown>(query, bindVars, {
-    batchSize: maxBytes === undefined ? limit : 1,
+    batchSize: maxBytes === undefined ? limit : Math.min(limit, 8),
     count: true,
     ...options,
   });
@@ -200,34 +200,11 @@ function buildTraversalOptions(args: {
 }
 
 export class ToolHandlers {
-  private activeReadQueries = 0;
-
   constructor(
     private db: Database,
     private tools: Tool[],
     private ensureConnection: () => Promise<void>
   ) {}
-
-  private async withReadQuerySlot<T>(operation: () => Promise<T>): Promise<T> {
-    if (
-      this.activeReadQueries >= MAX_CONCURRENT_READ_QUERIES ||
-      activeReadQueries >= MAX_CONCURRENT_READ_QUERIES
-    ) {
-      throw new McpError(
-        ErrorCode.InvalidRequest,
-        `At most ${MAX_CONCURRENT_READ_QUERIES} read-only queries may run concurrently in this session or server process.`
-      );
-    }
-
-    this.activeReadQueries += 1;
-    activeReadQueries += 1;
-    try {
-      return await operation();
-    } finally {
-      this.activeReadQueries -= 1;
-      activeReadQueries -= 1;
-    }
-  }
 
   async handleListTools() {
     return {
@@ -266,17 +243,17 @@ export class ToolHandlers {
         case API_TOOLS.READ_QUERY: {
           const args = parseArgs(readQueryArgsSchema, rawArgs, toolName);
           assertReadOnlyAql(args.query);
+          if (activeReadQueries >= MAX_CONCURRENT_READ_QUERIES) {
+            throw new McpError(ErrorCode.InvalidRequest,
+              `At most ${MAX_CONCURRENT_READ_QUERIES} read-only queries may run concurrently.`);
+          }
+          activeReadQueries++;
           try {
-            return await this.withReadQuerySlot(async () =>
-              toToolResponse(
-                await runBoundedQuery(this.db, args.query, args.bindVars, args.limit, {
-                  memoryLimit: args.memoryLimit,
-                  maxRuntime: args.maxRuntime,
-                  failOnWarning: args.failOnWarning,
-                }, MAX_READ_QUERY_RESPONSE_BYTES),
-                MAX_READ_QUERY_RESPONSE_BYTES
-              )
+            const { query, bindVars, limit, ...options } = args;
+            const result = await runBoundedQuery(
+              this.db, query, bindVars, limit, options, MAX_READ_QUERY_RESPONSE_BYTES
             );
+            return toToolResponse(result, MAX_READ_QUERY_RESPONSE_BYTES);
           } catch (error) {
             throw new McpError(
               ErrorCode.InvalidRequest,
@@ -284,6 +261,8 @@ export class ToolHandlers {
                 error instanceof Error ? error.message : "Unknown error"
               }. Verify AQL syntax, collection names, and bindVars.`
             );
+          } finally {
+            activeReadQueries--;
           }
         }
 
@@ -904,19 +883,14 @@ export class ToolHandlers {
             const budget = await createBackupBudget(outputDir);
             const results = [];
 
-            async function backupCollection(
-              db: Database,
-              outputDir: string,
-              collection: string,
-              docLimit: number
-            ) {
+            for (const collection of collections) {
               try {
                 resolveBackupFile(outputDir, collection);
-                const cursor = await db.query<string | null>(
+                const cursor = await this.db.query<string | null>(
                   BACKUP_DOCUMENT_QUERY,
                   {
                     "@collection": collection,
-                    limit: docLimit,
+                    limit: args.docLimit,
                     maxDocumentCharacters: BACKUP_LIMITS.maxDocumentCharacters,
                   },
                   {
@@ -930,32 +904,26 @@ export class ToolHandlers {
                   cursor,
                   outputDir,
                   collection,
-                  docLimit,
+                  args.docLimit,
                   budget
                 );
-                return {
+                results.push({
                   collection,
                   status: "success",
                   count: backup.count,
                   totalCount: cursor.count,
                   outputFile: collection + ".json",
-                };
+                });
               } catch (error) {
                 if (error instanceof BackupLimitError) throw error;
-                return {
+                results.push({
                   collection,
                   status: "error",
                   error: (error as NodeJS.ErrnoException)?.code === "EEXIST"
                     ? "Backup file already exists. Choose a new outputDir."
                     : "Could not back up this collection.",
-                };
+                });
               }
-            }
-
-            for (const collection of collections) {
-              results.push(
-                await backupCollection(this.db, outputDir, collection, args.docLimit)
-              );
             }
 
             const errorCount = results.filter((result) => result.status === "error").length;

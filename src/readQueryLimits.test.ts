@@ -170,7 +170,7 @@ test("read query stops fetching when accumulated rows exceed the limit", async (
   let killed = false;
   const db = {
     async query(_: string, __: unknown, options: { batchSize: number }) {
-      assert.equal(options.batchSize, 1);
+      assert.ok(options.batchSize > 0 && options.batchSize < 100);
       return {
         hasNext: true,
         async next() {
