@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Database } from "arangojs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -275,10 +275,11 @@ try {
   assert.equal(backupResult.structuredContent.status, "completed");
   assert.equal(backupResult.structuredContent.results[0].status, "success");
   assert.equal(backupResult.structuredContent.results[0].count, 4);
-  assert.ok(
-    backupResult.structuredContent.outputDirectory.startsWith(backupRoot),
-    "backup output must stay inside ARANGO_BACKUP_ROOT"
-  );
+  assert.equal(backupResult.structuredContent.outputDirectory, "smoke_backup");
+  assert.equal(backupResult.structuredContent.results[0].outputFile, collection + ".json");
+  assert.ok(!JSON.stringify(backupResult).includes(backupRoot));
+  const file = join(backupRoot, "smoke_backup", collection + ".json");
+  assert.equal(JSON.parse(await readFile(file, "utf8")).length, 4);
 
   await assert.rejects(
     () => callTool("arango_backup", { outputDir: "/tmp/arango_backup_poc" }),

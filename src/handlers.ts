@@ -19,7 +19,6 @@ import {
   BACKUP_LIMITS,
   BackupLimitError,
   createBackupBudget,
-  getBackupRoot,
   resolveBackupFile,
   resolveBackupOutputDir,
   writeSerializedBackupCursor,
@@ -939,17 +938,16 @@ export class ToolHandlers {
                   status: "success",
                   count: backup.count,
                   totalCount: cursor.count,
-                  outputFile: backup.outputFile,
+                  outputFile: collection + ".json",
                 };
               } catch (error) {
                 if (error instanceof BackupLimitError) throw error;
                 return {
                   collection,
                   status: "error",
-                  error:
-                    error instanceof Error
-                      ? `${error.message}. Remove the existing backup file or use a new outputDir.`
-                      : "Unknown error",
+                  error: (error as NodeJS.ErrnoException)?.code === "EEXIST"
+                    ? "Backup file already exists. Choose a new outputDir."
+                    : "Could not back up this collection.",
                 };
               }
             }
@@ -965,8 +963,7 @@ export class ToolHandlers {
 
             return toToolResponse({
               status: errorCount > 0 ? "completed_with_errors" : "completed",
-              backupRoot: getBackupRoot(),
-              outputDirectory: outputDir,
+              outputDirectory: args.outputDir,
               successCount,
               errorCount,
               results,
@@ -974,9 +971,9 @@ export class ToolHandlers {
           } catch (error) {
             throw new McpError(
               ErrorCode.InvalidRequest,
-              `Backup failed: ${
-                error instanceof Error ? error.message : "Unknown error"
-              }. Set ARANGO_BACKUP_ROOT to a writable safe directory and use a simple outputDir like nightly_2026_06_01.`
+              error instanceof BackupLimitError
+                ? error.message
+                : "Backup failed. Check the backup directory and database permissions."
             );
           } finally {
             releaseBackup?.();

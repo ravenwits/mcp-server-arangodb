@@ -369,9 +369,7 @@ export async function writeSerializedBackupCursor(
     }
     if (cleanupError || (temporaryExists && !directoryUnchanged)) {
       throw new BackupLimitError(
-        `Backup cleanup failed after an incomplete write: ${
-          cleanupError instanceof Error ? cleanupError.message : "unknown cleanup error"
-        }`
+        "Backup cleanup failed. Ask the server operator to check temporary files."
       );
     }
     throw error;

@@ -283,13 +283,12 @@ export function createToolDefinitions(): Tool[] {
         type: "object",
         properties: {
           status: { type: "string" },
-          backupRoot: { type: "string" },
-          outputDirectory: { type: "string" },
+          outputDirectory: { type: "string", description: "Relative backup directory name" },
           successCount: { type: "integer" },
           errorCount: { type: "integer" },
           results: { type: "array", items: { type: "object", additionalProperties: true } },
         },
-        required: ["status", "backupRoot", "outputDirectory", "successCount", "errorCount", "results"],
+        required: ["status", "outputDirectory", "successCount", "errorCount", "results"],
       },
     },
     {

@@ -88,3 +88,26 @@ test("backup refuses a file symlink even when its target is absent", async (t) =
   assert.equal(result.structuredContent?.errorCount, 1);
   assert.deepEqual(await fs.readdir(temp), ["backups"]);
 });
+
+test("backup responses do not disclose local paths on success or file conflict", async (t) => {
+  const { backup, temp } = await setup(t, ["sales"]);
+  const result = await backup();
+  assert.equal(result.structuredContent?.outputDirectory, "default");
+  assert.ok(!("backupRoot" in (result.structuredContent ?? {})));
+  assert.match(JSON.stringify(result), /sales\.json/);
+  assert.ok(!JSON.stringify(result).includes(temp));
+  const conflict = await backup();
+  assert.equal(conflict.structuredContent?.errorCount, 1);
+  assert.ok(!JSON.stringify(conflict).includes(temp));
+  assert.match(JSON.stringify(conflict), /already exists/);
+});
+
+test("backup hides filesystem errors when the root cannot be created", async (t) => {
+  const { backup, root } = await setup(t, []);
+  await fs.writeFile(root, "blocked");
+  await assert.rejects(backup(), (error: Error) => {
+    assert.match(error.message, /Backup failed/);
+    assert.ok(!error.message.includes(root));
+    return true;
+  });
+});

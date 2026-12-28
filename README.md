@@ -258,6 +258,8 @@ Backup database collections:
 
 Set `ARANGO_BACKUP_ROOT` to choose where backups are stored. Only the server account should be able to change this directory and its parents. Use a single directory name in `outputDir`. Unknown arguments such as `path` are rejected. The server checks each collection name before writing a new JSON file. Bulk backups skip unsafe names, including Windows device names, and report them in `results`. Existing files are never overwritten.
 
+Backup responses omit `backupRoot`. The `outputDirectory` field contains the relative directory name and `results[].outputFile` contains only the filename. Clients that previously used absolute paths must adapt.
+
 Use one server process per backup root. Only one backup runs per process. A request for all collections fails if there are more than 20. Each document is limited to 1,048,576 serialized characters. The server writes one document at a time and publishes each completed file using a hard link. The filesystem must support hard links. If a later collection exceeds a limit, earlier completed files remain.
 
 Each file is limited to 16 MiB and each request to 64 MiB. The root can hold up to 512 MiB, 400 files and 20 output directories. Writes require 128 MiB of free space beyond the data being written. Move or remove old backups manually when a limit is reached.
