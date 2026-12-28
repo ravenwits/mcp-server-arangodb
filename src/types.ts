@@ -1,6 +1,9 @@
 import { isSafeBackupDirName } from "./backupPaths.js";
 import { z } from "zod";
 
+export const READ_QUERY_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024;
+export const READ_QUERY_MAX_RUNTIME_SECONDS = 30;
+
 const jsonValue: z.ZodType<unknown> = z.lazy(() =>
   z.union([
     z.string(),
@@ -31,7 +34,21 @@ export const queryArgsSchema = z.object({
   failOnWarning: z.boolean().optional(),
 });
 
-export const readQueryArgsSchema = queryArgsSchema;
+export const readQueryArgsSchema = queryArgsSchema.extend({
+  memoryLimit: z
+    .number()
+    .int()
+    .min(1)
+    .max(READ_QUERY_MEMORY_LIMIT_BYTES)
+    .optional()
+    .default(READ_QUERY_MEMORY_LIMIT_BYTES),
+  maxRuntime: z
+    .number()
+    .positive()
+    .max(READ_QUERY_MAX_RUNTIME_SECONDS)
+    .optional()
+    .default(READ_QUERY_MAX_RUNTIME_SECONDS),
+});
 
 export const validateQueryArgsSchema = z.object({
   query: z.string().min(1, "AQL query is required"),

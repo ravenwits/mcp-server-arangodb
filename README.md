@@ -46,6 +46,8 @@ This is a TypeScript-based MCP server that provides database interaction capabil
 
 All tools return JSON text and `structuredContent` when successful. Read-heavy tools expose bounded `limit` parameters to keep responses agent-friendly. Query tools also support guardrails such as `memoryLimit`, `maxRuntime`, and `failOnWarning` where applicable.
 
+`arango_read_query` always applies a positive memory limit of at most 64 MiB and a runtime limit of at most 30 seconds. Callers may request stricter positive limits, but cannot disable or raise the server ceilings. The server admits at most two read-only queries concurrently, cancels unread cursor work, and rejects serialized query results over 1 MiB. Deployments should also configure ArangoDB-side query quotas and use a dedicated read-only account so database policy remains the final enforcement layer.
+
 ## Installation
 
 ### Installing via NPM

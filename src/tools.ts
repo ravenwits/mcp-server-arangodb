@@ -1,4 +1,8 @@
 import { Tool } from "@modelcontextprotocol/sdk/types.js";
+import {
+  READ_QUERY_MAX_RUNTIME_SECONDS,
+  READ_QUERY_MEMORY_LIMIT_BYTES,
+} from "./types.js";
 
 const jsonValueSchema = {
   anyOf: [
@@ -449,7 +453,8 @@ export function createToolDefinitions(): Tool[] {
     },
     {
       name: API_TOOLS.READ_QUERY,
-      description: "Execute a read-only AQL query. Rejects AQL write operations.",
+      description:
+        "Execute a read-only AQL query with enforced runtime, memory, concurrency, and response limits. Rejects AQL write operations.",
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -462,8 +467,22 @@ export function createToolDefinitions(): Tool[] {
           query: { type: "string", description: "Read-only AQL query" },
           bindVars: { ...objectSchema, description: "AQL bind variables" },
           limit: { type: "integer", minimum: 1, maximum: 1000, default: 100 },
-          memoryLimit: { type: "integer", minimum: 0 },
-          maxRuntime: { type: "number", minimum: 0 },
+          memoryLimit: {
+            type: "integer",
+            minimum: 1,
+            maximum: READ_QUERY_MEMORY_LIMIT_BYTES,
+            default: READ_QUERY_MEMORY_LIMIT_BYTES,
+            description:
+              "ArangoDB query memory limit in bytes. Must be positive and cannot exceed the server limit.",
+          },
+          maxRuntime: {
+            type: "number",
+            exclusiveMinimum: 0,
+            maximum: READ_QUERY_MAX_RUNTIME_SECONDS,
+            default: READ_QUERY_MAX_RUNTIME_SECONDS,
+            description:
+              "ArangoDB query runtime limit in seconds. Must be positive and cannot exceed the server limit.",
+          },
           failOnWarning: { type: "boolean" },
         },
         required: ["query"],

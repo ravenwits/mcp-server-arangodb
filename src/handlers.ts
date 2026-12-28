@@ -42,14 +42,31 @@ import {
 } from "./types.js";
 
 const PARALLEL_BACKUP_CHUNKS = 5;
+const MAX_CONCURRENT_READ_QUERIES = 2;
+const MAX_READ_QUERY_RESPONSE_BYTES = 1024 * 1024;
 const WRITE_AQL_PATTERN = /\b(INSERT|UPDATE|REPLACE|REMOVE|UPSERT|DROP|CREATE|ALTER|TRUNCATE)\b/i;
 const FIELD_PATH_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+let activeReadQueries = 0;
 
-function toToolResponse(structuredContent: Record<string, unknown>): CallToolResult {
-  return {
-    content: [{ type: "text", text: JSON.stringify(structuredContent, null, 2) }],
+function toToolResponse(
+  structuredContent: Record<string, unknown>,
+  maxBytes?: number
+): CallToolResult {
+  const text = JSON.stringify(structuredContent, null, 2);
+  const response: CallToolResult = {
+    content: [{ type: "text", text }],
     structuredContent,
   };
+  if (
+    maxBytes !== undefined &&
+    Buffer.byteLength(JSON.stringify(response), "utf8") > maxBytes
+  ) {
+    throw new McpError(
+      ErrorCode.InvalidRequest,
+      `Query result exceeds the ${maxBytes}-byte serialized response limit. Narrow the query or return fewer fields.`
+    );
+  }
+  return response;
 }
 
 function parseArgs<T>(schema: ZodType<T>, args: unknown, toolName: string): T {
@@ -71,12 +88,20 @@ function parseArgs<T>(schema: ZodType<T>, args: unknown, toolName: string): T {
 
 async function readCursorRows<T>(
   cursor: { next(): Promise<T | undefined>; hasNext: boolean },
-  limit: number
+  limit: number,
+  maxBytes?: number
 ): Promise<{ rows: T[]; hasMore: boolean }> {
+  let bytes = 0;
   const rows: T[] = [];
   while (rows.length < limit) {
     const row = await cursor.next();
     if (row === undefined) break;
+    if (maxBytes !== undefined) {
+      bytes += Buffer.byteLength(JSON.stringify(row), "utf8");
+      if (bytes > maxBytes) {
+        throw new Error("Query exceeds the serialized response limit. Return fewer or smaller fields.");
+      }
+    }
     rows.push(row);
   }
 
@@ -110,15 +135,22 @@ async function runBoundedQuery(
   query: string,
   bindVars: Record<string, unknown>,
   limit: number,
-  options: { memoryLimit?: number; maxRuntime?: number; failOnWarning?: boolean } = {}
+  options: { memoryLimit?: number; maxRuntime?: number; failOnWarning?: boolean } = {},
+  maxBytes?: number
 ) {
   const cursor = await db.query<unknown>(query, bindVars, {
-    batchSize: limit,
+    batchSize: maxBytes === undefined ? limit : 1,
     count: true,
     ...options,
   });
-  const { rows, hasMore } = await readCursorRows(cursor, limit);
-  return { rows, count: rows.length, totalCount: cursor.count, hasMore, limit };
+  try {
+    const { rows, hasMore } = await readCursorRows(cursor, limit, maxBytes);
+    return { rows, count: rows.length, totalCount: cursor.count, hasMore, limit };
+  } finally {
+    if (cursor.hasNext) {
+      await cursor.kill();
+    }
+  }
 }
 
 function countOperationFailures(results: unknown[]): number {
@@ -160,11 +192,34 @@ function buildTraversalOptions(args: {
 }
 
 export class ToolHandlers {
+  private activeReadQueries = 0;
+
   constructor(
     private db: Database,
     private tools: Tool[],
     private ensureConnection: () => Promise<void>
   ) {}
+
+  private async withReadQuerySlot<T>(operation: () => Promise<T>): Promise<T> {
+    if (
+      this.activeReadQueries >= MAX_CONCURRENT_READ_QUERIES ||
+      activeReadQueries >= MAX_CONCURRENT_READ_QUERIES
+    ) {
+      throw new McpError(
+        ErrorCode.InvalidRequest,
+        `At most ${MAX_CONCURRENT_READ_QUERIES} read-only queries may run concurrently in this session or server process.`
+      );
+    }
+
+    this.activeReadQueries += 1;
+    activeReadQueries += 1;
+    try {
+      return await operation();
+    } finally {
+      this.activeReadQueries -= 1;
+      activeReadQueries -= 1;
+    }
+  }
 
   async handleListTools() {
     return {
@@ -204,12 +259,15 @@ export class ToolHandlers {
           const args = parseArgs(readQueryArgsSchema, rawArgs, toolName);
           assertReadOnlyAql(args.query);
           try {
-            return toToolResponse(
-              await runBoundedQuery(this.db, args.query, args.bindVars, args.limit, {
-                memoryLimit: args.memoryLimit,
-                maxRuntime: args.maxRuntime,
-                failOnWarning: args.failOnWarning,
-              })
+            return await this.withReadQuerySlot(async () =>
+              toToolResponse(
+                await runBoundedQuery(this.db, args.query, args.bindVars, args.limit, {
+                  memoryLimit: args.memoryLimit,
+                  maxRuntime: args.maxRuntime,
+                  failOnWarning: args.failOnWarning,
+                }, MAX_READ_QUERY_RESPONSE_BYTES),
+                MAX_READ_QUERY_RESPONSE_BYTES
+              )
             );
           } catch (error) {
             throw new McpError(
