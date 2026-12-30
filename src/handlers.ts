@@ -890,7 +890,9 @@ export class ToolHandlers {
                   BACKUP_DOCUMENT_QUERY,
                   {
                     "@collection": collection,
-                    limit: args.docLimit,
+                    // One extra row lets the writer detect truncation.
+                    // cursor.count is post-LIMIT, so it cannot do this.
+                    limit: args.docLimit + 1,
                     maxDocumentCharacters: BACKUP_LIMITS.maxDocumentCharacters,
                   },
                   {
@@ -911,7 +913,10 @@ export class ToolHandlers {
                   collection,
                   status: "success",
                   count: backup.count,
-                  totalCount: cursor.count,
+                  // When truncated the full size was never counted;
+                  // cursor.count would only repeat the capped LIMIT.
+                  totalCount: backup.truncated ? null : cursor.count,
+                  truncated: backup.truncated,
                   outputFile: collection + ".json",
                 });
               } catch (error) {

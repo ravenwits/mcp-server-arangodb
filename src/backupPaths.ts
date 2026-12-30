@@ -146,6 +146,7 @@ export async function writeSerializedBackupCursor(
   const outputFile = resolveBackupFile(outputDir, collection);
   let count = 0;
   let bytes = 0;
+  let truncated = false;
 
   function chunk(text: string) {
     const size = Buffer.byteLength(text);
@@ -166,6 +167,12 @@ export async function writeSerializedBackupCursor(
       yield chunk((count ? ",\n" : "") + row);
       count++;
     }
+    if (count >= docLimit) {
+      // The query fetches one row past docLimit so a partial backup is
+      // reported as truncated instead of looking complete. A null row is
+      // an oversized document beyond the limit; it still means truncation.
+      truncated = (await cursor.next()) !== undefined;
+    }
     yield chunk("\n]\n");
   }
 
@@ -184,7 +191,7 @@ export async function writeSerializedBackupCursor(
       throw error;
     }
     budget.files--;
-    return { count, outputFile };
+    return { count, outputFile, truncated };
   } catch (error) {
     await cursor.kill?.();
     throw error;

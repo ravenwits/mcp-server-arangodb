@@ -248,7 +248,7 @@ export function createToolDefinitions(): Tool[] {
     {
       name: API_TOOLS.BACKUP,
       description:
-        "Back up collections under ARANGO_BACKUP_ROOT (16 MiB per file, 64 MiB per request). outputDir must be a safe relative directory name.",
+        "Back up collections under ARANGO_BACKUP_ROOT (16 MiB per file, 64 MiB per request). outputDir must be a safe relative directory name. A result with truncated=true hit docLimit and is partial; its totalCount is null because the full collection size was not counted.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
