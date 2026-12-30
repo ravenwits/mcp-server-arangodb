@@ -102,6 +102,49 @@ test("backup responses do not disclose local paths on success or file conflict",
   assert.match(JSON.stringify(conflict), /already exists/);
 });
 
+test("backup reports truncation when docLimit cuts a collection short", async (t) => {
+  const temp = await fs.mkdtemp(join(tmpdir(), "arango-handler-"));
+  const previous = process.env.ARANGO_BACKUP_ROOT;
+  process.env.ARANGO_BACKUP_ROOT = join(temp, "backups");
+  t.after(async () => {
+    if (previous === undefined) delete process.env.ARANGO_BACKUP_ROOT;
+    else process.env.ARANGO_BACKUP_ROOT = previous;
+    await fs.rm(temp, { recursive: true, force: true });
+  });
+
+  const documents = ['{"_key":"1"}', '{"_key":"2"}', '{"_key":"3"}'];
+  let requestedLimit: number | undefined;
+  const db = {
+    listCollections: async () => [{ name: "sales" }],
+    async query(_: string, vars: Record<string, unknown>) {
+      // Simulate the server applying the AQL LIMIT bind variable.
+      requestedLimit = vars.limit as number;
+      const rows = documents.slice(0, requestedLimit);
+      let index = 0;
+      return {
+        next: async () => rows[index++],
+        hasNext: false,
+        count: rows.length,
+      };
+    },
+  };
+  const handlers = new ToolHandlers(db as unknown as Database, [], async () => {});
+  const result = await handlers.handleCallTool({
+    method: "tools/call",
+    params: { name: "arango_backup", arguments: { docLimit: 2 } },
+  });
+
+  const [entry] = result.structuredContent?.results as Array<Record<string, unknown>>;
+  assert.equal(entry.count, 2);
+  assert.equal(entry.truncated, true);
+  // The full collection size was not counted, so it must not look complete.
+  assert.equal(entry.totalCount, null);
+  const written = JSON.parse(
+    await fs.readFile(join(temp, "backups", "default", "sales.json"), "utf8")
+  );
+  assert.deepEqual(written, [{ _key: "1" }, { _key: "2" }]);
+});
+
 test("backup hides filesystem errors when the root cannot be created", async (t) => {
   const { backup, root } = await setup(t, []);
   await fs.writeFile(root, "blocked");

@@ -262,7 +262,7 @@ Backup responses omit `backupRoot`. The `outputDirectory` field contains the rel
 
 Use one server process per backup root. Only one backup runs per process. A request for all collections fails if there are more than 20. Each document is limited to 1,048,576 serialized characters. The server writes documents directly to a new file and removes it if a write fails. A process crash can leave an incomplete file. Wait for a successful response before using the file. If a later collection exceeds a limit, earlier completed files remain.
 
-Each file is limited to 16 MiB and each request to 64 MiB. The root can hold up to 512 MiB, 400 files and 20 output directories. The server measures free space at the start of each backup and reserves 128 MiB when calculating the request limit. Move or remove old backups manually when a limit is reached.
+If a collection has more documents than `docLimit`, only the first `docLimit` documents are written and that collection's result reports `truncated: true` with `totalCount: null`, since the full collection size is not counted. Raise `docLimit` and use a new `outputDir` for a complete copy. Each file is limited to 16 MiB and each request to 64 MiB. The root can hold up to 512 MiB, 400 files and 20 output directories. The server measures free space at the start of each backup and reserves 128 MiB when calculating the request limit. Move or remove old backups manually when a limit is reached.
 
 Create a new collection:
 

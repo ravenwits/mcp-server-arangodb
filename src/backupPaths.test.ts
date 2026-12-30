@@ -128,6 +128,47 @@ test("streams valid JSON to a single file", async () => {
   }
 });
 
+test("reports truncation only when a row exists past docLimit", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "arango-backup-root-"));
+  const outputDir = join(root, "nightly");
+  await fs.mkdir(outputDir);
+
+  try {
+    const budget = await createBackupBudget(outputDir, limits());
+    const exactRows = ['{"_key":"1"}', '{"_key":"2"}'];
+    let exactIndex = 0;
+    const exact = await writeSerializedBackupCursor(
+      { async next() { return exactRows[exactIndex++]; } },
+      outputDir,
+      "exact",
+      2,
+      budget
+    );
+    assert.equal(exact.count, 2);
+    assert.equal(exact.truncated, false);
+
+    // A null row past the limit is an oversized document that was left
+    // out, so the backup is still truncated rather than rejected.
+    const extraRows: Array<string | null> = ['{"_key":"1"}', null];
+    let extraIndex = 0;
+    const extra = await writeSerializedBackupCursor(
+      { async next() { return extraRows[extraIndex++]; } },
+      outputDir,
+      "extra",
+      1,
+      budget
+    );
+    assert.equal(extra.count, 1);
+    assert.equal(extra.truncated, true);
+    assert.deepEqual(
+      JSON.parse(await fs.readFile(extra.outputFile, "utf8")),
+      [{ _key: "1" }]
+    );
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("removes incomplete output when a serialized document is rejected", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "arango-backup-root-"));
   const outputDir = join(root, "nightly");
